@@ -45,38 +45,7 @@ This repository contains:
 
 ## Block Diagram
 
-The DUT wrapper (`apb_top_design`) connects the master and slave through the `apb_int`
-SystemVerilog interface. The UVM testbench drives and samples the same interface.
-
-```mermaid
-block-beta
-  columns 3
-
-  block:tb:3
-    columns 3
-    SEQ["apb_main_sequence / apb_rst_sequence"] SQ["apb_sequencer"] DRV["apb_driver"]
-  end
-  block:envrow:3
-    columns 3
-    MON["apb_monitor"] SB["apb_scoreboard"] COV["apb_coverage"]
-  end
-
-  VIF["apb_int (virtual interface)"]:3
-
-  block:dut:3
-    columns 2
-    M["apb_master_interface"] S["apb_slave_interface"]
-  end
-
-  SEQ --> SQ --> DRV
-  DRV --> VIF
-  VIF --> M
-  M --> S
-  S --> M
-  VIF --> MON
-  MON --> SB
-  MON --> COV
-```
+![Block diagram](images/verification_env.png)
 
 TLM connectivity: the monitor broadcasts transactions on an analysis port; the agent
 re-broadcasts them, and the environment connects that port to both the scoreboard
