@@ -1,140 +1,235 @@
-# AMBA APB4 Protocol Implementation and Verification
+# AMBA APB4 Design and UVM Verification
 
-This repository contains comprehensive documentation and implementation details for the AMBA® APB4 Protocol. The project covers the full design and verification of the APB interface, including master and slave implementations, an APB wrapper, and its verification environment using UVM (Universal Verification Methodology).
+A parameterizable 32-bit AMBA APB4 master/slave design written in Verilog, verified with a
+constrained-random UVM testbench. The project implements the APB4 signal set — including
+write strobes (PSTRB), protection-type support (PPROT), and a PREADY-based wait-state
+mechanism — and targets the Digilent Basys3 FPGA board for synthesis.
 
 ## Table of Contents
-1. [Overview](#overview)  
-2. [AMBA APB4 Specifications](#amba-apb4-specifications)  
-   - [Signals](#signals)  
-   - [Transfers](#transfers)  
-   - [Functionalities](#functionalities)  
-3. [Master APB Interface](#master-apb-interface)  
-   - [Verilog Code](#verilog-code-master)  
-   - [RTL Analysis and Synthesis](#rtl-analysis-and-synthesis-master)  
-   - [Static Timing and Utilization Reports](#static-timing-and-utilization-reports-master)  
-   - [Implementation Schematic](#implementation-schematic-master)  
-4. [Slave APB Interface](#slave-apb-interface)  
-   - [Verilog Code](#verilog-code-slave)  
-   - [RTL Analysis and Synthesis](#rtl-analysis-and-synthesis-slave)  
-   - [Static Timing and Utilization Reports](#static-timing-and-utilization-reports-slave)  
-   - [Implementation Schematic](#implementation-schematic-slave)  
-5. [APB Wrapper](#apb-wrapper)  
-   - [Verilog Code](#verilog-code-wrapper)  
-   - [RTL Analysis and Synthesis](#rtl-analysis-and-synthesis-wrapper)  
-   - [Static Timing and Utilization Reports](#static-timing-and-utilization-reports-wrapper)  
-   - [Implementation Schematic](#implementation-schematic-wrapper)  
-6. [APB Wrapper Verification](#apb-wrapper-verification)  
-   - [UVM Verification Plan and Components](#uvm-verification-plan-and-components)  
-   - [Simulation and Coverage Results](#simulation-and-coverage-results)  
-7. [References](#references)
-   
+1. [Overview](#overview)
+2. [Block Diagram](#block-diagram)
+3. [Design Description](#design-description)
+4. [Verification Environment](#verification-environment)
+5. [Repository Structure](#repository-structure)
+6. [Tools](#tools)
+7. [How to Simulate](#how-to-simulate)
+8. [Documentation](#documentation)
+
 ---
 
 ## Overview
 
-This project provides a detailed implementation and verification of the AMBA APB4 protocol. It includes:
+This repository contains:
 
-- **Protocol Specifications:** A comprehensive explanation of signal definitions, timing transfers (for both read and write transactions), and key functionalities such as write strobe and protection unit support.
-- **Interface Implementations:** Detailed Verilog code, RTL schematics, synthesis analyses, static timing analysis, and utilization reports for both master and slave APB interfaces.
-- **APB Wrapper:** A wrapper module that integrates the master and slave interfaces, along with associated schematics and timing reports.
-- **Verification Environment:** A full UVM-based verification environment covering all phases including sequence items, sequencers, reset sequences, main sequences, and coverage analysis. Simulation results and 100% code and functional coverage are provided.
+- **RTL design** — an APB master interface and an APB slave interface, integrated by a
+  wrapper module, connected through a SystemVerilog interface (`apb_int`).
+- **UVM testbench** — a full verification environment (agent, driver, monitor, scoreboard,
+  functional coverage, sequences) driven by constrained-random stimulus.
+- **Simulation scripts** — a ModelSim/Questa `.do` script that compiles, elaborates, and
+  runs the test with coverage enabled.
+- **FPGA constraints** — a Xilinx Vivado XDC file for the Digilent Basys3 board.
 
----
+### Key Features
 
-## AMBA APB4 Specifications
-
-### Signals
-Introduces the key signals used in the APB4 protocol, covering signal names, their roles in the protocol, and how they interact during various phases of the transfer.
-
-### Transfers
-The APB4 protocol defines several transfer types:
-
-- **Write Transfers (with and without waiting):**
-    - **T1 (Setup Phase):** The master registers the address (PADDR), write data (PWDATA), write signal (PWRITE), and select signal (PSEL).  
-    - **T2 (Beginning of Access Phase):** The enable (PENABLE) and ready (PREADY) signals are registered. In non-waiting transfers, PREADY is asserted immediately.  
-    - **T3 (End of Access Phase):** Transfer completion is indicated by the deassertion of PENABLE (and PSEL if no immediate subsequent transfer is scheduled).  
-
-- **Read Transfers (with and without waiting):**
-    - Similar phases are followed as in write transfers, with the key difference being that data is read from the slave instead of written.
-
-### Functionalities
-- **Write Strobe (PSTRB):** Controls byte-level enable signals for the write data bus, indicating which byte lanes contain valid data.  
-- **Protection Unit Support:** Offers enhanced control mechanisms ensuring the integrity of data transfers in secure environments.
+- Full APB4 signal set: `PADDR`, `PWDATA`, `PRDATA`, `PSTRB`, `PPROT`, `PSEL0/PSEL1`,
+  `PENABLE`, `PWRITE`, `PREADY`.
+- Three-state FSM in the master: `IDLE` → `SETUP` → `ACCESS`, per the APB protocol.
+- Byte/half-word/word write strobe generation (`PSTRB`) based on transfer size and
+  address alignment.
+- Two peripheral select lines (`PSEL0`, `PSEL1`) decoded from the transaction address.
+- Wait states via `PREADY`: the slave deasserts `valid` to stall the transfer.
+- A reference model in the scoreboard that independently mirrors the APB FSM and checks
+  every APB signal each cycle.
 
 ---
 
-## Master APB Interface
+## Block Diagram
 
-### Verilog Code (Master)
-The master interface module is implemented in Verilog. This code includes all the necessary registers, signal definitions, and state machines required to drive APB transactions.
+The DUT wrapper (`apb_top_design`) connects the master and slave through the `apb_int`
+SystemVerilog interface. The UVM testbench drives and samples the same interface.
 
-### RTL Analysis and Synthesis (Master)
-- **RTL Analysis:** Provides a breakdown of the register-transfer level behavior and timing.
-- **Synthesis Schematic:** Visually represents the logic implemented in hardware, detailing the connectivity and structure.
+```mermaid
+block-beta
+  columns 3
 
-### Static Timing and Utilization Reports (Master)
-- **Static Timing Analysis:** Verifies that the design meets the necessary timing constraints.
-- **Utilization Reports:** Outlines the resource consumption for the master interface in the target hardware.
+  block:tb:3
+    columns 3
+    SEQ["apb_main_sequence / apb_rst_sequence"] SQ["apb_sequencer"] DRV["apb_driver"]
+  end
+  block:envrow:3
+    columns 3
+    MON["apb_monitor"] SB["apb_scoreboard"] COV["apb_coverage"]
+  end
 
-### Implementation Schematic (Master)
-A clear schematic diagram that shows the integration of various master interface blocks.
+  VIF["apb_int (virtual interface)"]:3
 
----
+  block:dut:3
+    columns 2
+    M["apb_master_interface"] S["apb_slave_interface"]
+  end
 
-## Slave APB Interface
+  SEQ --> SQ --> DRV
+  DRV --> VIF
+  VIF --> M
+  M --> S
+  S --> M
+  VIF --> MON
+  MON --> SB
+  MON --> COV
+```
 
-### Verilog Code (Slave)
-Contains the Verilog implementation of the slave APB interface including registers, data handling, and control logic.
-
-### RTL Analysis and Synthesis (Slave)
-- **RTL Analysis:** Explanation of the slave interface's register-transfer level design.  
-- **Synthesis Schematic:** Illustrative schematic showing how the logic maps to physical hardware.  
-
-### Static Timing and Utilization Reports (Slave)
-- **Static Timing Analysis:** Confirms that the slave logic adheres to the timing requirements.  
-- **Utilization Reports:** Detailed resource usage statistics.  
-
-### Implementation Schematic (Slave)
-A visual schematic representing the physical design and connections in the slave interface module.
-
----
-
-## APB Wrapper
-
-### Verilog Code (Wrapper)
-Provides the Verilog code for the APB wrapper module that interconnects the master and slave APB interfaces, ensuring compatibility and proper signal routing.
-
-### RTL Analysis and Synthesis (Wrapper)
-- **RTL Analysis:** Details the internal functioning and high-level structure of the APB wrapper.  
-- **Synthesis Schematic:** Diagrammatic representation of the wrapper's logical architecture.  
-
-### Static Timing and Utilization Reports (Wrapper)
-These reports validate that the APB wrapper meets all timing constraints and efficiently utilizes hardware resources.
-
-### Implementation Schematic (Wrapper)
-A schematic layout showing how the APB wrapper module is implemented in the overall design.
+TLM connectivity: the monitor broadcasts transactions on an analysis port; the agent
+re-broadcasts them, and the environment connects that port to both the scoreboard
+(`sb_exp`) and the functional coverage collector (`cov_exp`).
 
 ---
 
-## APB Wrapper Verification
+## Design Description
 
-### UVM Verification Plan and Components
-This section details the UVM-based verification plan:
+All design files live in [`rtl/`](rtl/). Address and data buses are 32 bits wide;
+`PSTRB` is 4 bits.
 
-- **Sequence_item:** Defines the transactions.  
-- **Sequencer:** Manages sequence items.  
-- **Reset Sequence:** Handles system resets.  
-- **Main Sequence:** Drives primary test scenarios.  
-- **Coverage Analysis:** Ensures all functional scenarios are tested.  
-- **Scoreboard, Driver, and Monitor:** Monitor and verify signal integrity and protocol conformance.  
-- **UVM Agent and Environment:** Encapsulates the entire verification setup.  
-- **Configuration Object, APB Interface, and Top-Level Integration:** Provide additional testing layers.
+### `apb_master_interface` (`rtl/apb_master_interface.v`)
 
-### Simulation and Coverage Results
-Simulation results confirm the proper function of the APB protocol implementation, achieving 100% functional coverage and 100% code coverage.
+The APB master (active manager) implemented as a two-always-block FSM:
+
+- **States:** `IDLE` (2'b00), `SETUP` (2'b01), `ACCESS` (2'b10).
+- **Transaction start:** the external `process` control input mimics a simple
+  load/store encoding — `7'b0000011` requests a read, `7'b0100011` requests a write.
+- **SETUP phase:** registers `PADDR`, `PWDATA`, `PPROT`, and asserts exactly one of
+  `PSEL0`/`PSEL1` by address decode: address `4000` selects slave 0, address `4001`
+  selects slave 1; any other address selects neither.
+- **ACCESS phase:** asserts `PENABLE` and holds until `PREADY` is sampled high.
+- **Write strobes:** for writes, `PSTRB` is generated from `data_size`
+  (`2'b00` = byte, `2'b01` = half-word, `2'b10` = word), shifted to match the
+  `PADDR[1:0]` byte lane.
+- **Read capture:** `PRDATA` is registered into `read_data` when `PREADY` is high on a read.
+
+### `apb_slave_interface` (`rtl/apb_slave_interface.v`)
+
+The APB slave (peripheral):
+
+- **PREADY generation:** `assign PREADY = PENABLE && valid && PRESETn && (PSEL0 || PSEL1);`
+  the `valid` input models a peripheral that is not always ready, so the master
+  stretches the ACCESS phase (wait states) while `valid` is low.
+- **Write path:** on a write with `PREADY` high, write data is captured masked with
+  `PSTRB` (byte-enables honored per lane).
+- **Read path:** `PRDATA` is driven combinationally from the `read_data` input while `PREADY` is high.
+
+### `apb_top_design` (`rtl/apb_top_design.sv`)
+
+A wrapper that instantiates the master and slave and wires all APB signals between
+them through the `apb_int` interface.
+
+### `apb_int` (`rtl/apb_int.sv`)
+
+SystemVerilog interface carrying the APB bus plus the internal stimulus/observation
+signals (`address`, `process`, `data_size`, `valid`, `rst_n`, `master_in`, `slave_in`,
+etc.). It is shared by the design wrapper and the testbench, which is why it lives in
+`rtl/` and is compiled before the testbench files.
 
 ---
 
-## References
-- **AMBA® APB Protocol Version 2.0**  
-Published by ARM, this document serves as the primary reference for the protocol specifications and design guidelines.
+## Verification Environment
+
+All testbench files live in [`tb/`](tb/). The entry point is `tb/apb_top.sv`, which
+generates the clock (40 time units period), instantiates `apb_int` and
+`apb_top_design`, publishes the virtual interface through `uvm_config_db`, and calls
+`run_test("apb_test")`.
+
+| Component | File | Role |
+|---|---|---|
+| `apb_test` | `tb/apb_test.sv` | Top-level test; runs the reset sequence followed by the main sequence; passes the config object down to the agent |
+| `apb_env` | `tb/apb_env.sv` | Contains the agent, scoreboard, and coverage collector; wires the analysis port to both |
+| `apb_agent` | `tb/apb_agent.sv` | Active agent: sequencer + driver + monitor, plus a config object carrying the virtual interface |
+| `apb_driver` | `tb/apb_driver.sv` | Drives randomized stimulus fields onto the interface, one item per clock (negedge) |
+| `apb_monitor` | `tb/apb_monitor.sv` | Samples every interface signal at each negedge and broadcasts a transaction on its analysis port |
+| `apb_scoreboard` | `tb/apb_scoreboard.sv` | Self-checking golden reference: mirrors the APB FSM and predicts all 12 APB/output signals, comparing them every cycle; reports mismatches with `uvm_error` and tracks match/mismatch counters |
+| `apb_coverage` | `tb/apb_coverage.sv` | Functional covergroup: `valid`, `rst_n`, address (4000 / 4001 / others), operation (load / store / others), transfer size (byte / half-word / word), plus crosses of `valid`×`rst_n` and address×operation |
+| `apb_sequence_item` | `tb/apb_sequence_item.sv` | Transaction object with constrained-random fields: `rst_n` and `valid` asserted ~90% of the time, address split ~45% slave-0 / ~45% slave-1 / ~10% other, operation split ~45% load / ~45% store / ~10% other, size evenly split byte/half-word/word |
+| `apb_rst_sequence` | `tb/apb_rst_sequence.sv` | Drives one item with `rst_n = 0` to exercise reset behavior |
+| `apb_main_sequence` | `tb/apb_main_sequence.sv` | Long constrained-random loop creating and randomizing sequence items |
+| `apb_config_obj` | `tb/apb_config_obj.sv` | `uvm_object` holding the virtual interface handle, passed from test to agent via `uvm_config_db` |
+| `apb_sequencer` | `tb/apb_sequencer.sv` | `uvm_sequencer` between sequences and driver |
+
+Coverage is collected both as class-based functional covergroups and as tool code
+coverage: `do.do` compiles with `+cover -covercells` and simulates with `-cover`,
+saving a merged database to `apb_top.ucdb` at the end of the run.
+
+---
+
+## Repository Structure
+
+```
+APB4/
+├── rtl/                        # Design under test
+│   ├── apb_top_design.sv       # Master + slave wrapper
+│   ├── apb_master_interface.v  # APB master FSM
+│   ├── apb_slave_interface.v   # APB slave with PREADY wait states
+│   └── apb_int.sv              # SV interface shared by design and TB
+├── tb/                         # UVM verification environment
+│   ├── apb_top.sv              # TB top: clock, DUT instantiation, run_test
+│   ├── apb_test.sv             # UVM test
+│   ├── apb_env.sv              # UVM environment
+│   ├── apb_agent.sv            # UVM agent
+│   ├── apb_driver.sv           # Driver
+│   ├── apb_monitor.sv          # Monitor
+│   ├── apb_scoreboard.sv       # Scoreboard / golden reference
+│   ├── apb_coverage.sv         # Functional coverage
+│   ├── apb_sequence_item.sv    # Transaction + constraints
+│   ├── apb_sequencer.sv        # Sequencer
+│   ├── apb_rst_sequence.sv     # Reset sequence
+│   ├── apb_main_sequence.sv    # Main random sequence
+│   └── apb_config_obj.sv       # Config object (virtual interface)
+├── sim/
+│   └── do.do                   # ModelSim/Questa simulation script
+├── constraints/
+│   └── Constraints_basys3.xdc  # Vivado pin/timing constraints (Basys3)
+├── docs/
+│   └── AMBA_APB.pdf            # AMBA APB protocol reference document
+└── README.md
+```
+
+---
+
+## Tools
+
+- **Simulation:** Siemens ModelSim / Questa Sim (using the UVM 1.x library shipped with the simulator).
+- **Synthesis / FPGA:** Xilinx Vivado, targeting the Digilent Basys3 Artix-7 board
+  (`constraints/Constraints_basys3.xdc`).
+- **Language:** SystemVerilog (IEEE 1800) with the Universal Verification Methodology (UVM, IEEE 1800.2).
+
+---
+
+## How to Simulate
+
+1. Open ModelSim/Questa.
+2. From the simulator prompt, change into the `sim/` directory of this repository:
+   ```tcl
+   cd <repo path>/sim
+   do do.do
+   ```
+   (or launch `vsim -do do.do` from a shell in `sim/`).
+
+The script (`sim/do.do`):
+
+1. `vlib work` — creates the work library.
+2. `vlog ../rtl/*.v ../rtl/*.sv ../tb/*.sv +cover -covercells` — compiles the RTL and
+   UVM testbench with coverage instrumentation.
+3. `vsim -voptargs=+acc work.apb_top -classdebug -uvmcontrol=all -cover` — elaborates
+   the `apb_top` top module with UVM debugging enabled.
+4. Adds all `apb_int` interface signals to the wave window.
+5. Saves coverage to `apb_top.ucdb` on exit and runs the simulation to completion
+   (`run -all`).
+
+The scoreboard prints a match/mismatch count per checked sample and raises a
+`UVM_ERROR` on any mismatch. Coverage results can be inspected from the `.ucdb` with
+`vsim -viewcov apb_top.ucdb`.
+
+---
+
+## Documentation
+
+`docs/AMBA_APB.pdf` is the AMBA APB protocol reference used when implementing the
+master and slave (signal definitions, setup/access phase timing, write strobes, and
+protection-type support).
