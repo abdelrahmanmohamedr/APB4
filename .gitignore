@@ -1,0 +1,26 @@
+# ModelSim / Questa Sim
+work/
+transcript
+*.wlf
+*.vcd
+*.ucdb
+vsim.wlf
+*.mpf.bak
+mti_gen/
+coverage_html/
+
+# Synopsys VCS
+simv
+simv.*
+csrc/
+ucli.key
+vc_hdrs.h
+*.daidir
+cmplib/
+
+# General simulator / editor artifacts
+*.log
+*.bak
+*.jbc
+*.xml.bak
+xsim.dir/
